@@ -25,6 +25,7 @@ import java.awt.Font;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import compute.RadialSymmetry;
 import fiji.util.gui.GenericDialogPlus;
+import histogram.Histogram;
 import fitting.Spot;
 import gui.interactive.HelperFunctions;
 import gui.interactive.InteractiveRadialSymmetry;
@@ -70,6 +72,7 @@ public class Radial_Symmetry implements PlugIn
 	public static boolean defaultUseMultithreading = false;
 	public static int[] defaultBlockSize = new int[] { 128, 128, 16 };
 	public static int defaultNumThreads = Math.max( 1, Prefs.getThreads() );
+	public static boolean defaultShowIntensityThresholdGraph = false;
 	
 	@Override
 	public void run(String arg) {
@@ -200,6 +203,10 @@ public class Radial_Symmetry implements PlugIn
 			gd2.addFileField( "Results_file", RadialSymParams.defaultResultsFilePath );
 
 			gd2.addMessage( "" );
+			gd2.addMessage( "Visualization:", new Font( "Default", Font.BOLD, 13 ) );
+			gd2.addCheckbox( "Show_intensity_threshold_graph", defaultShowIntensityThresholdGraph );
+
+			gd2.addMessage( "" );
 			gd2.addMessage( "Multi-Threading:", new Font( "Default", Font.BOLD, 13 ) );
 			gd2.addMessage( "(Warning: if using RANSAC, results might slightly change\nfrom run to run due to inherent randomness)", new Font( "Default", Font.ITALIC, 11 ) );
 			gd2.addCheckbox( "Use_multithreading", defaultUseMultithreading );
@@ -223,6 +230,7 @@ public class Radial_Symmetry implements PlugIn
 			params.bsMaxError = RadialSymParams.defaultBsMaxError = (float)gd2.getNextNumber();
 			params.bsInlierRatio = RadialSymParams.defaultBsInlierRatio = (float)gd2.getNextNumber();
 			params.resultsFilePath = RadialSymParams.defaultResultsFilePath = gd2.getNextString().trim();
+			defaultShowIntensityThresholdGraph = gd2.getNextBoolean();
 			useMultithreading = defaultUseMultithreading = gd2.getNextBoolean();
 			numThreads = defaultNumThreads = (int)Math.round( gd2.getNextNumber() );
 			blockSize3d = new int[ defaultBlockSize.length ];
@@ -232,10 +240,6 @@ public class Radial_Symmetry implements PlugIn
 		}
 		else // interactive
 		{
-			useMultithreading = false;
-			numThreads = -1;
-			blockSize3d = null;
-
 			HelperFunctions.log( "img min intensity=" + params.min + ", max intensity=" + params.max );
 
 			InteractiveRadialSymmetry irs = new InteractiveRadialSymmetry(imp, params, params.min, params.max);
@@ -249,6 +253,32 @@ public class Radial_Symmetry implements PlugIn
 
 			// update defaults with selections from the interactive GUI
 			params.setDefaultValuesFromInteractive();
+
+			GenericDialogPlus gdmt = new GenericDialogPlus( "Interactive Mode Options" );
+			gdmt.addMessage( "Multi-Threading:", new Font( "Default", Font.BOLD, 13 ) );
+			gdmt.addMessage( "(Warning: if using RANSAC, results might slightly change\nfrom run to run due to inherent randomness)", new Font( "Default", Font.ITALIC, 11 ) );
+			gdmt.addCheckbox( "Use_multithreading", defaultUseMultithreading );
+			gdmt.addNumericField( "Num_threads", defaultNumThreads, 0 );
+			gdmt.addNumericField( "Block_size_X", defaultBlockSize[ 0 ], 0 );
+			gdmt.addNumericField( "Block_size_Y", defaultBlockSize[ 1 ], 0 );
+			gdmt.addNumericField( "Block_size_Z", defaultBlockSize[ 2 ], 0 );
+			gdmt.showDialog();
+			if ( gdmt.wasCanceled() )
+			{
+				// treat Cancel as "no multithreading, proceed" so the intensity graph still shows
+				useMultithreading = false;
+				numThreads = defaultNumThreads;
+				blockSize3d = defaultBlockSize.clone();
+			}
+			else
+			{
+				useMultithreading = defaultUseMultithreading = gdmt.getNextBoolean();
+				numThreads = defaultNumThreads = (int)Math.round( gdmt.getNextNumber() );
+				blockSize3d = new int[ defaultBlockSize.length ];
+				blockSize3d[ 0 ] = defaultBlockSize[ 0 ] = (int)Math.round( gdmt.getNextNumber() );
+				blockSize3d[ 1 ] = defaultBlockSize[ 1 ] = (int)Math.round( gdmt.getNextNumber() );
+				blockSize3d[ 2 ] = defaultBlockSize[ 2 ] = (int)Math.round( gdmt.getNextNumber() );
+			}
 		}
 
 		if ( params.RANSAC().ordinal() == 2 ) // Multiconsensus RANSAC
@@ -369,6 +399,20 @@ public class Radial_Symmetry implements PlugIn
 
 			HelperFunctions.log( "Found " + allPoints.size() + " spots in total." );
 
+			if ( allPoints.size() > 0 && ( mode == 0 || ( mode == 1 && defaultShowIntensityThresholdGraph ) ) )
+			{
+				final List<Double> intensities = allPoints.stream()
+						.map( p -> p[ p.length - 1 ] )
+						.collect( Collectors.toList() );
+				final Histogram demo = new Histogram( intensities, Visualization.numBins, "Intensity distribution", "" );
+				demo.showHistogram();
+				do {
+					SimpleMultiThreading.threadWait( 100 );
+				} while ( !demo.isFinished() );
+				params.intensityThreshold = RadialSymParams.defaultIntensityThreshold = demo.getHistThreshold();
+				allPoints.removeIf( p -> p[ p.length - 1 ] < params.intensityThreshold );
+			}
+
 			lastRt = ShowResult.ransacResultTable(allPoints);
 			lastRt.show( "smFISH localizations" );
 
@@ -471,6 +515,15 @@ public class Radial_Symmetry implements PlugIn
 			rt = lastRt = ShowResult.ransacResultTable(allSpots, timePoint, channelPoint, params.intensityThreshold );
 		}
 		else if ( mode == 1 ) { // advanced
+			if ( !HelperFunctions.headless && defaultShowIntensityThresholdGraph && imp != null )
+			{
+				imp.deleteRoi();
+				params.intensityThreshold = RadialSymParams.defaultIntensityThreshold =
+						Visualization.visuallyDefineThreshold(
+								imp, allSpots, timePoint,
+								params.getSigmaDoG(), params.getAnisotropyCoefficient());
+			}
+
 			// write the result to the csv file
 			if ( HelperFunctions.headless && params.resultsFilePath.length() > 0 )
 				ShowResult.ransacResultCsv(allSpots, timePoint, channelPoint, params.intensityThreshold, params.resultsFilePath );
