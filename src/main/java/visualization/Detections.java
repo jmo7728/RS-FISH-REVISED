@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
 
 import fiji.tool.SliceObserver;
 import fitting.Spot;
@@ -105,6 +106,37 @@ public class Detections {
 		permuteIntensities(spots, this.intensity, sortedIndices);
 		permuteTimePoints(timePoint, this.timePointIndices, sortedIndices);
 
+	}
+
+	// Constructor for the multithreaded path where results are List<double[]>
+	// Each double[] is [x, y, (z), intensity] — intensity is always the last element.
+	// All spots are assigned to time point 0 (t=1), matching the multithreaded result format.
+	public Detections(ImagePlus imp, List<double[]> points, float sigma, float anisotropy) {
+		this.dimensions = HelperFunctions.getDimensions(imp.getDimensions());
+		this.numDimensions = dimensions.length; // stores x y (z) only
+
+		this.threshold = 0;
+		this.sigma = sigma;
+		this.anisotropy = anisotropy;
+		this.imp = imp;
+
+		this.peaks = new ArrayList<>(points.size());
+		this.intensity = new ArrayList<>(points.size());
+		this.timePointIndices = new ArrayList<>(points.size());
+
+		// Sort by z so findIndices() binary search works correctly for 3D images.
+		// For 2D images numDimensions==2 and findIndices() is bypassed, so sort is harmless.
+		final int zIdx = numDimensions - 1;
+		final List<double[]> sorted = new ArrayList<>(points);
+		sorted.sort((a, b) -> Double.compare(a[zIdx], b[zIdx]));
+
+		for (final double[] p : sorted) {
+			final double[] peak = new double[numDimensions];
+			System.arraycopy(p, 0, peak, 0, numDimensions);
+			this.peaks.add(peak);
+			this.intensity.add((float) p[p.length - 1]);
+			this.timePointIndices.add(0L); // all spots assigned to t=1
+		}
 	}
 
 	public static void permuteIntensities(ArrayList<Spot> from, ArrayList<Float> to, Integer[] idx) {

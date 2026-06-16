@@ -63,6 +63,7 @@ import net.imglib2.util.Util;
 import net.imglib2.view.Views;
 import parameters.RadialSymParams;
 import result.output.ShowResult;
+import visualization.Detections;
 
 public class Radial_Symmetry implements PlugIn
 {
@@ -399,12 +400,15 @@ public class Radial_Symmetry implements PlugIn
 
 			HelperFunctions.log( "Found " + allPoints.size() + " spots in total." );
 
-			if ( allPoints.size() > 0 && ( mode == 0 || ( mode == 1 && defaultShowIntensityThresholdGraph ) ) )
+			if ( allPoints.size() > 0 && imp != null && ( mode == 0 || ( mode == 1 && defaultShowIntensityThresholdGraph ) ) )
 			{
 				final List<Double> intensities = allPoints.stream()
 						.map( p -> p[ p.length - 1 ] )
 						.collect( Collectors.toList() );
-				final Histogram demo = new Histogram( intensities, Visualization.numBins, "Intensity distribution", "" );
+				imp.deleteRoi();
+				final Detections detection = new Detections( imp, allPoints, params.getSigmaDoG(), (float)params.getAnisotropyCoefficient() );
+				detection.showDetections();
+				final Histogram demo = new Histogram( intensities, Visualization.numBins, "Intensity distribution", "", detection );
 				demo.showHistogram();
 				do {
 					SimpleMultiThreading.threadWait( 100 );
