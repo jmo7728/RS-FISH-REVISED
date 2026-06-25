@@ -25,7 +25,6 @@ import java.awt.Font;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Collectors;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -402,9 +401,10 @@ public class Radial_Symmetry implements PlugIn
 
 			if ( allPoints.size() > 0 && imp != null && ( mode == 0 || ( mode == 1 && defaultShowIntensityThresholdGraph ) ) )
 			{
-				final List<Double> intensities = allPoints.stream()
-						.map( p -> p[ p.length - 1 ] )
-						.collect( Collectors.toList() );
+				final List<Double> intensities = new ArrayList<>();
+				for ( final double[] p : allPoints )
+					intensities.add( p[ p.length - 1 ] );
+				
 				imp.deleteRoi();
 				final Detections detection = new Detections( imp, allPoints, params.getSigmaDoG(), (float)params.getAnisotropyCoefficient() );
 				detection.showDetections();
